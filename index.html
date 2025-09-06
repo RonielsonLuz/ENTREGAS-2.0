@@ -2,6 +2,11 @@
 <html lang="pt-BR">
 <head>
     <meta charset="UTF-8">
+    <!-- Meta tags para forçar o navegador a não usar cache -->
+    <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
+    <meta http-equiv="Pragma" content="no-cache">
+    <meta http-equiv="Expires" content="0">
+    
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Protocolo de Entrega Digital</title>
     
@@ -190,54 +195,57 @@
 
             // --- BANCO DE DADOS (INDEXEDDB) ---
             function initDB() {
-                const request = indexedDB.open('protocolosDB', 1);
+                // Retorna uma Promise para controlar o sucesso ou falha da inicialização
+                return new Promise((resolve, reject) => {
+                    const request = indexedDB.open('protocolosDB', 1);
 
-                request.onupgradeneeded = (event) => {
-                    const dbInstance = event.target.result;
-                    if (!dbInstance.objectStoreNames.contains('entregas')) {
-                        const store = dbInstance.createObjectStore('entregas', { keyPath: 'id', autoIncrement: true });
-                        store.createIndex('search_idx', ['pedido', 'nf', 'recebedor', 'tag'], { unique: false });
-                    }
-                };
+                    request.onupgradeneeded = (event) => {
+                        const dbInstance = event.target.result;
+                        if (!dbInstance.objectStoreNames.contains('entregas')) {
+                            const store = dbInstance.createObjectStore('entregas', { keyPath: 'id', autoIncrement: true });
+                            store.createIndex('search_idx', ['pedido', 'nf', 'recebedor', 'tag'], { unique: false });
+                        }
+                    };
 
-                request.onsuccess = (event) => {
-                    db = event.target.result;
-                    console.log('Banco de dados iniciado com sucesso.');
-                    document.getElementById('goto-scanner-btn').disabled = false;
-                    document.getElementById('goto-consultas-btn').disabled = false;
-                    updateConnectionStatus();
-                };
+                    request.onsuccess = (event) => {
+                        db = event.target.result;
+                        console.log('Banco de dados iniciado com sucesso.');
+                        document.getElementById('goto-scanner-btn').disabled = false;
+                        document.getElementById('goto-consultas-btn').disabled = false;
+                        updateConnectionStatus();
+                        resolve(); // Resolve a promise em caso de sucesso
+                    };
 
-                request.onerror = (event) => {
-                    console.error('Erro ao iniciar o banco de dados:', event.target.errorCode);
-                    const statusEl = document.getElementById('connection-status');
-                    statusEl.textContent = 'Falha crítica: O banco de dados não pôde ser carregado.';
-                    statusEl.className = 'mt-8 text-center text-xs text-red-600 font-bold';
-                };
+                    request.onerror = (event) => {
+                        console.error('Erro ao iniciar o banco de dados:', event.target.errorCode);
+                        const statusEl = document.getElementById('connection-status');
+                        statusEl.textContent = 'Falha crítica: O banco de dados não pôde ser carregado.';
+                        statusEl.className = 'mt-8 text-center text-xs text-red-600 font-bold';
+                        reject(event.target.error); // Rejeita a promise em caso de erro
+                    };
+                });
             }
             
             function deleteDB() {
                 return new Promise((resolve, reject) => {
                     const statusEl = document.getElementById('connection-status');
                     statusEl.textContent = "Limpando dados locais...";
-                    console.log("Attempting to delete database...");
+                    console.log("Tentando deletar o banco de dados...");
                     const deleteRequest = indexedDB.deleteDatabase('protocolosDB');
 
                     deleteRequest.onsuccess = () => {
-                        console.log("Database deleted successfully.");
+                        console.log("Banco de dados deletado com sucesso.");
                         resolve();
                     };
                     deleteRequest.onerror = (event) => {
-                        console.error("Error deleting database:", event.target.errorCode);
+                        console.error("Erro ao deletar banco de dados:", event.target.errorCode);
                         statusEl.textContent = "Erro ao limpar os dados.";
-                        statusEl.className = 'mt-8 text-center text-xs text-red-600 font-bold';
                         reject(event.target.error);
                     };
                     deleteRequest.onblocked = () => {
-                        console.warn("Database deletion is blocked. Close other tabs with the app open.");
+                        console.warn("Deleção do banco de dados bloqueada. Feche outras abas com o app aberto.");
                         statusEl.textContent = "Feche outras abas do app e tente novamente.";
-                        statusEl.className = 'mt-8 text-center text-xs text-amber-600 font-bold';
-                        reject(new Error("Database deletion blocked."));
+                        reject(new Error("Deleção do banco de dados bloqueada."));
                     };
                 });
             }
@@ -261,7 +269,7 @@
                     let deleteCount = 0;
 
                     transaction.oncomplete = () => {
-                        console.log(`${deleteCount} protocols deleted.`);
+                        console.log(`${deleteCount} protocolos deletados.`);
                         resolve();
                     };
                     transaction.onerror = (event) => {
@@ -324,40 +332,123 @@
                     statusEl.className = 'mt-8 text-center text-xs text-red-600';
                 }
             }
-
-            document.getElementById('goto-scanner-btn').addEventListener('click', () => {
-                scannedItems = [];
-                updateScannedListUI();
-                showView('scanner');
-                startScanner();
-            });
-
-            document.getElementById('goto-consultas-btn').addEventListener('click', async () => {
-                showView('consultas');
-                await displayProtocols();
-            });
-
-            document.querySelectorAll('.back-to-main-btn').forEach(btn => {
-                btn.addEventListener('click', () => {
-                    if (html5QrCode && html5QrCode.isScanning) stopScanner();
-                    closeCamera();
-                    showView('main');
+            
+            function setupEventListeners() {
+                document.getElementById('goto-scanner-btn').addEventListener('click', () => {
+                    scannedItems = [];
+                    updateScannedListUI();
+                    showView('scanner');
+                    startScanner();
                 });
-            });
-            
-            document.getElementById('summary-back-btn').addEventListener('click', () => showView('main'));
-            
-            document.getElementById('clear-data-btn').addEventListener('click', async () => {
-                if(confirm("Tem certeza que deseja apagar TODOS os dados? Esta ação não pode ser desfeita.")){
-                    try {
-                        await deleteDB();
-                        document.getElementById('connection-status').textContent = "Reiniciando...";
-                        location.reload();
-                    } catch (error) {
-                        console.error("Failed to clear data:", error);
+
+                document.getElementById('goto-consultas-btn').addEventListener('click', async () => {
+                    showView('consultas');
+                    await displayProtocols();
+                });
+
+                document.querySelectorAll('.back-to-main-btn').forEach(btn => {
+                    btn.addEventListener('click', () => {
+                        if (html5QrCode && html5QrCode.isScanning) stopScanner();
+                        closeCamera();
+                        showView('main');
+                    });
+                });
+                
+                document.getElementById('summary-back-btn').addEventListener('click', () => showView('main'));
+                
+                document.getElementById('clear-data-btn').addEventListener('click', async () => {
+                    if(confirm("Tem certeza que deseja apagar TODOS os dados? Esta ação não pode ser desfeita.")){
+                        try {
+                            await deleteDB();
+                            document.getElementById('connection-status').textContent = "Reiniciando...";
+                            location.reload();
+                        } catch (error) {
+                            console.error("Failed to clear data:", error);
+                        }
                     }
-                }
-            });
+                });
+
+                document.getElementById('finish-scan-btn').addEventListener('click', () => {
+                    if (scannedItems.length === 0) return;
+                    stopScanner();
+                    showView('protocol');
+                    setTimeout(populateProtocolForm, 50);
+                });
+                
+                document.getElementById('save-all-protocols-btn').addEventListener('click', async () => {
+                    const recebedor = document.getElementById('recebedor-0').value.trim();
+                    const matricula = document.getElementById('matricula-0').value.trim();
+                    const tag = document.getElementById('tag-0').value.trim();
+
+                    if (!recebedor) {
+                        alert('O nome do recebedor é obrigatório.');
+                        return;
+                    }
+                    if (signaturePad.isEmpty()) {
+                        alert('A assinatura é obrigatória.');
+                        return;
+                    }
+
+                    const protocol = {
+                        items: scannedItems,
+                        recebedor: recebedor,
+                        matricula: matricula,
+                        tag: tag,
+                        foto: capturedPhotoData,
+                        assinatura: signaturePad.toDataURL(),
+                        timestamp: new Date().toISOString(),
+                    };
+
+                    try {
+                        await saveProtocolToDB(protocol);
+                        showSummary(protocol, 'salvo');
+                    } catch (error) {
+                        console.error('Erro ao salvar protocolo:', error);
+                        alert('Falha ao salvar o protocolo.');
+                    }
+                });
+                
+                document.getElementById('search-input').addEventListener('input', (e) => {
+                    displayProtocols(e.target.value);
+                });
+
+                document.getElementById('download-pdf-btn').addEventListener('click', generatePDF);
+                
+                const deleteModal = document.getElementById('delete-modal');
+                const confirmDeleteBtn = document.getElementById('confirm-delete-btn');
+                const cancelDeleteBtn = document.getElementById('cancel-delete-btn');
+                const deleteSelectedBtn = document.getElementById('delete-selected-btn');
+                let idsToDelete = [];
+
+                deleteSelectedBtn.addEventListener('click', () => {
+                    const selectedItems = document.querySelectorAll('#protocol-list .protocol-item.selected');
+                    if (selectedItems.length > 0) {
+                        idsToDelete = Array.from(selectedItems).map(el => parseInt(el.dataset.id, 10));
+                        deleteModal.classList.remove('hidden');
+                    }
+                });
+
+                cancelDeleteBtn.addEventListener('click', () => {
+                    deleteModal.classList.add('hidden');
+                    idsToDelete = [];
+                });
+
+                confirmDeleteBtn.addEventListener('click', async () => {
+                    if (idsToDelete.length > 0) {
+                        try {
+                            await deleteProtocolsFromDB(idsToDelete);
+                            await displayProtocols(); 
+                            updateConsultasButtonsState();
+                        } catch (error) {
+                            console.error("Erro ao excluir protocolos:", error);
+                            alert("Falha ao excluir os protocolos.");
+                        } finally {
+                            deleteModal.classList.add('hidden');
+                            idsToDelete = [];
+                        }
+                    }
+                });
+            }
 
             // --- SCANNER ---
             function showScanStatus(message, type = 'success') {
@@ -429,14 +520,7 @@
                     html5QrCode.stop().catch(err => console.error("Erro ao parar scanner.", err));
                 }
             }
-
-            document.getElementById('finish-scan-btn').addEventListener('click', () => {
-                if (scannedItems.length === 0) return;
-                stopScanner();
-                showView('protocol');
-                setTimeout(populateProtocolForm, 50); // Timeout to ensure the view is visible
-            });
-
+            
             // --- Camera ---
             function openCamera() {
                 const previewContainer = document.getElementById('photo-preview-container-0');
@@ -465,11 +549,9 @@
             
             function switchCamera() {
                 currentFacingMode = (currentFacingMode === 'user') ? 'environment' : 'user';
-                
                 if (currentCameraStream) {
                     currentCameraStream.getTracks().forEach(track => track.stop());
                 }
-                
                 openCamera();
             }
 
@@ -481,10 +563,10 @@
                 const previewContainer = document.getElementById('photo-preview-container-0');
                 const cameraContainer = document.getElementById('camera-container-0');
                 
-                if (!previewContainer || !cameraContainer) return;
-
-                previewContainer.classList.remove('hidden');
-                cameraContainer.classList.add('hidden');
+                if (previewContainer && cameraContainer) {
+                    previewContainer.classList.remove('hidden');
+                    cameraContainer.classList.add('hidden');
+                }
             }
 
             function capturePhoto() {
@@ -583,39 +665,6 @@
                 canvas.getContext("2d").scale(ratio, ratio);
                 if (pad) pad.clear(); 
             }
-
-            document.getElementById('save-all-protocols-btn').addEventListener('click', async () => {
-                const recebedor = document.getElementById('recebedor-0').value.trim();
-                const matricula = document.getElementById('matricula-0').value.trim();
-                const tag = document.getElementById('tag-0').value.trim();
-
-                if (!recebedor) {
-                    alert('O nome do recebedor é obrigatório.');
-                    return;
-                }
-                if (signaturePad.isEmpty()) {
-                    alert('A assinatura é obrigatória.');
-                    return;
-                }
-
-                const protocol = {
-                    items: scannedItems,
-                    recebedor: recebedor,
-                    matricula: matricula,
-                    tag: tag,
-                    foto: capturedPhotoData,
-                    assinatura: signaturePad.toDataURL(),
-                    timestamp: new Date().toISOString(),
-                };
-
-                try {
-                    await saveProtocolToDB(protocol);
-                    showSummary(protocol, 'salvo');
-                } catch (error) {
-                    console.error('Erro ao salvar protocolo:', error);
-                    alert('Falha ao salvar o protocolo.');
-                }
-            });
             
             // --- RESUMO ---
             function showSummary(protocol, action) {
@@ -666,10 +715,6 @@
                 }
             }
             
-            document.getElementById('search-input').addEventListener('input', (e) => {
-                displayProtocols(e.target.value);
-            });
-            
             function updateConsultasButtonsState() {
                 const selectedCount = document.querySelectorAll('#protocol-list .protocol-item.selected').length;
                 const hasSelection = selectedCount > 0;
@@ -678,7 +723,7 @@
             }
 
             // --- GERAÇÃO DE PDF ---
-            document.getElementById('download-pdf-btn').addEventListener('click', async () => {
+            async function generatePDF() {
                 const { jsPDF } = window.jspdf;
                 const doc = new jsPDF();
                 const selectedItems = document.querySelectorAll('#protocol-list .protocol-item.selected');
@@ -716,7 +761,7 @@
                          yPos += 7;
                     });
                     
-                    yPos = Math.max(yPos, 110); // Start signature/photo section lower if list is short
+                    yPos = Math.max(yPos, 110);
 
                     doc.setFontSize(12);
                     doc.text("Assinatura do Recebedor:", 20, yPos);
@@ -737,46 +782,33 @@
                 });
                 
                 doc.save(`protocolos_${Date.now()}.pdf`);
-            });
+            }
             
-            // --- LÓGICA DE EXCLUSÃO ---
-            const deleteModal = document.getElementById('delete-modal');
-            const confirmDeleteBtn = document.getElementById('confirm-delete-btn');
-            const cancelDeleteBtn = document.getElementById('cancel-delete-btn');
-            const deleteSelectedBtn = document.getElementById('delete-selected-btn');
-            let idsToDelete = [];
+            // --- INICIALIZAÇÃO E REPARO AUTOMÁTICO ---
+            async function initializeApplication() {
+                try {
+                    await initDB();
+                } catch (error) {
+                    console.warn("Falha na inicialização do DB, tentando recuperação automática.", error);
+                    const statusEl = document.getElementById('connection-status');
+                    statusEl.textContent = "Problema detectado. Tentando reparar automaticamente...";
+                    statusEl.className = 'mt-8 text-center text-xs text-amber-600 font-bold';
 
-            deleteSelectedBtn.addEventListener('click', () => {
-                const selectedItems = document.querySelectorAll('#protocol-list .protocol-item.selected');
-                if (selectedItems.length > 0) {
-                    idsToDelete = Array.from(selectedItems).map(el => parseInt(el.dataset.id, 10));
-                    deleteModal.classList.remove('hidden');
-                }
-            });
-
-            cancelDeleteBtn.addEventListener('click', () => {
-                deleteModal.classList.add('hidden');
-                idsToDelete = [];
-            });
-
-            confirmDeleteBtn.addEventListener('click', async () => {
-                if (idsToDelete.length > 0) {
                     try {
-                        await deleteProtocolsFromDB(idsToDelete);
-                        await displayProtocols(); 
-                        updateConsultasButtonsState();
-                    } catch (error) {
-                        console.error("Erro ao excluir protocolos:", error);
-                        alert("Falha ao excluir os protocolos.");
-                    } finally {
-                        deleteModal.classList.add('hidden');
-                        idsToDelete = [];
+                        await deleteDB();
+                        // Pequeno atraso para garantir que o DB seja liberado antes de recarregar
+                        setTimeout(() => location.reload(), 1000);
+                    } catch (deleteError) {
+                        console.error("Falha crítica ao tentar deletar o banco de dados.", deleteError);
+                        statusEl.textContent = "Reparo automático falhou. Por favor, limpe os dados do site no seu navegador.";
+                        statusEl.className = 'mt-8 text-center text-xs text-red-600 font-bold';
                     }
                 }
-            });
+            }
 
-            // --- INICIALIZAÇÃO ---
-            initDB();
+            // --- Ponto de partida do script ---
+            setupEventListeners();
+            initializeApplication();
             window.addEventListener('online', updateConnectionStatus);
             window.addEventListener('offline', updateConnectionStatus);
         });
